@@ -1,22 +1,27 @@
 # SDDP-LoggerClientNet
 
 [![NuGet](https://img.shields.io/nuget/v/SDDP-LoggerClientNet.svg)](https://www.nuget.org/packages/SDDP-LoggerClientNet)
+[![Downloads](https://img.shields.io/nuget/dt/SDDP-LoggerClientNet.svg)](https://www.nuget.org/packages/SDDP-LoggerClientNet)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-An ASP.NET Core middleware that logs every HTTP request and response and publishes the log entries to Apache Kafka using [Confluent.Kafka](https://github.com/confluentinc/confluent-kafka-dotnet).
+**Centralized HTTP logging for microservices.**
+
+Microservice architectures spread logs across many applications, which makes it hard to see what happened across the system. SDDP-LoggerClientNet is ASP.NET Core middleware that captures every HTTP request and response in your service and publishes it to [Apache Kafka](https://kafka.apache.org/), so logs from all your services can be searched and processed in one place.
+
+It's part of a set of logging clients that publish to the same Kafka format, so you can use the same pipeline across different technologies.
 
 ## Features
 
-- Captures method, path, query string, status code, remote IP, duration, headers, and cookie names for each request
+- Captures each request's method, path, query string, status code, client IP, duration, headers, and cookie names
 - Captures request bodies, and response bodies for `application/json` responses
 - Publishes each entry to a Kafka topic
-- Redacts sensitive headers (`Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`) and cookie values
 - Authenticates each application with a token
-- Does not change the response your application sends to clients
+- Redacts sensitive headers (`Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`) and cookie values
+- Passes requests through unchanged when logging fails, so your application's responses are not affected
 
 ## Requirements
 
-- .NET 8.0, .NET 9.0, or .NET 10.0 (.NET 6 and 7 are not supported)
+- .NET 8.0, .NET 9.0, or .NET 10.0
 - ASP.NET Core
 - A reachable Kafka broker
 - A reachable authentication endpoint that accepts your application token
@@ -29,7 +34,20 @@ dotnet add package SDDP-LoggerClientNet
 
 ## Quick start
 
-Register the services in `Program.cs`:
+**1. Add the configuration** to `appsettings.json`:
+
+```json
+{
+  "LoggerClient": {
+    "AppToken": "your-application-token",
+    "KafkaBootstrapServers": "localhost:9092",
+    "KafkaTopic": "http-logs",
+    "AuthEndpoint": "https://your-auth-server"
+  }
+}
+```
+
+**2. Register the services and middleware** in `Program.cs`:
 
 ```csharp
 using LoggerClient.Authentication;
@@ -57,33 +75,12 @@ app.UseMiddleware<HttpLoggingMiddleware>();
 
 app.MapGet("/", () => "Hello World");
 
-app.MapPost("/echo", async (HttpRequest request) =>
-{
-    using var reader = new StreamReader(request.Body);
-    return Results.Text(await reader.ReadToEndAsync(), "text/plain");
-});
-
-app.MapGet("/json", () => Results.Json(new { message = "hello", ok = true }));
-
-app.Run("http://localhost:5000");
+app.Run();
 ```
 
 Register the middleware before the endpoints it should log.
 
 ## Configuration
-
-Add the settings to `appsettings.json`:
-
-```json
-{
-  "LoggerClient": {
-    "AppToken": "your-application-token",
-    "KafkaBootstrapServers": "localhost:9092",
-    "KafkaTopic": "http-logs",
-    "AuthEndpoint": "https://your-auth-server"
-  }
-}
-```
 
 | Setting | Description |
 |---|---|
@@ -96,11 +93,9 @@ All four settings are required. The application fails at startup with a clear er
 
 > **Do not commit real tokens to source control.** In development, use [user secrets](https://learn.microsoft.com/aspnet/core/security/app-secrets). In production, use environment variables or your secret manager. Environment variables use double underscores for nested keys, for example `LoggerClient__AppToken`.
 
-> **Verify:** the property names above must match the properties on `LoggerClientConfiguration`. Adjust them if the names differ.
-
 ## Log entry fields
 
-Each entry is serialized to JSON and published with these fields:
+Each request produces one JSON entry with these fields:
 
 | Field | Description |
 |---|---|
@@ -114,22 +109,34 @@ Each entry is serialized to JSON and published with these fields:
 | `duration` | Time spent handling the request, in milliseconds |
 | `request_headers` | Request headers as JSON, with sensitive values redacted |
 | `response_headers` | Response headers as JSON, with sensitive values redacted |
-| `request_cookies` | Cookie names with values redacted |
+| `request_cookies` | Cookie names, with values redacted |
 | `request_body` | Full request body |
 | `response_body` | Response body, only for `application/json` responses |
+| `response_cookies` | Always empty. Kept for compatibility with earlier versions. |
 
 ## Security considerations
 
-- **Request bodies are logged in full.** If a request contains passwords, tokens, or personal data, that data is sent to Kafka. Exclude those endpoints from logging or avoid sending secrets to them.
-- **Redaction covers only the listed headers.** Add any other sensitive header names to your own copy of the middleware if needed.
-- **The application token is sent to the authentication endpoint** in an `Authorization: Bearer` header. Use HTTPS for `AuthEndpoint`.
+- **Request bodies are logged in full.** If a request contains passwords, tokens, or personal data, that data is sent to Kafka. Exclude those endpoints from logging, or avoid sending secrets to them.
+- **Redaction covers only the headers listed above.** If your services use other sensitive headers, redact them in your own copy of the middleware.
+- **Send the token over HTTPS.** The application token is sent to `AuthEndpoint` in an `Authorization: Bearer` header.
+- **Entries are not encrypted by this package.** Secure the Kafka connection and topic access according to your organization's policy.
 
 ## Behavior
 
-- **Authentication.** The middleware looks up the application ID on the first request and caches it for the life of the process. A revoked token keeps working until the application restarts.
-- **Authentication failures.** If the endpoint is unavailable or rejects the token, requests pass through unlogged. The middleware retries authentication no more than once every 30 seconds.
-- **Logging failures.** Errors while building or publishing a log entry are written to the console and do not affect the response.
-- **Kafka publishing.** Entries are published from the request pipeline. Confirm how your `KafkaProducer` handles broker outages before relying on it in production.
+- **Authentication.** The application ID is looked up on the first request and cached for the life of the process. A revoked token keeps working until the application restarts.
+- **Authentication failures.** If the endpoint is unavailable or rejects the token, requests pass through unlogged. The middleware retries authentication at most once every 30 seconds.
+- **Logging failures.** Errors while building or publishing an entry are written to the console. They do not change the response.
+- **Kafka publishing.** Entries are published from the request pipeline. If your Kafka cluster is slow or unavailable, requests may take longer. Test this under your expected load before relying on it in production.
+
+## Roadmap
+
+These are planned for future versions:
+
+- **Correlation IDs.** Read or generate an `X-Correlation-Id` for each request, so one user action can be followed across services.
+- **Service identity.** `ServiceName` and `Environment` fields, so entries from many services can be told apart in one topic.
+- **Schema version.** A `schema_version` field, so consumers can handle changes to the format.
+- **Body size limits.** A `MaxBodyBytes` setting to truncate large bodies.
+- **Shared log schema.** A documented schema, so clients in other languages can publish the same format.
 
 ## Contributing
 

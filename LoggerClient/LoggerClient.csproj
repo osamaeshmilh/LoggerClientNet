@@ -8,16 +8,35 @@
         <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
 
         <PackageId>SDDP-LoggerClientNet</PackageId>
-        <Version>1.1.0</Version>
+        <Version>1.1.1</Version>
+        <Title>Kafka HTTP Logger for ASP.NET Core</Title>
         <Authors>Osama Eshmilh, Nitish Kumar Gupta</Authors>
-        <Description>ASP.NET Core middleware that logs HTTP requests and responses and publishes them to Apache Kafka using Confluent.Kafka, authenticated with an application token.</Description>
+        <Description>Centralized HTTP request and response logging for ASP.NET Core microservices. Publishes log entries to Apache Kafka so logs from many services can be processed in one place. Includes token-based application authentication and redaction of sensitive headers.</Description>
         <PackageTags>aspnetcore;middleware;http-logging;logging;logger;kafka;confluent;dotnet</PackageTags>
         <PackageLicenseExpression>MIT</PackageLicenseExpression>
         <PackageProjectUrl>https://github.com/osamaeshmilh/LoggerClientNet</PackageProjectUrl>
         <RepositoryUrl>https://github.com/osamaeshmilh/LoggerClientNet</RepositoryUrl>
         <RepositoryType>git</RepositoryType>
         <PackageReadmeFile>README.md</PackageReadmeFile>
-        <PackageReleaseNotes>Fixed request body handling, stopped skipping the pipeline silently when authentication fails, added exception safety, redacted sensitive headers and cookies, and updated to .NET 8, 9, and 10.</PackageReleaseNotes>
+        <PackageReleaseNotes>
+        1.1.1
+        - Metadata and documentation update. No code changes.
+        - Package title changed to "Kafka HTTP Logger for ASP.NET Core". The package ID is unchanged.
+        - Updated description, tags, and README.
+
+        1.1.0
+        Breaking changes. Read before upgrading from 1.0.x.
+        - The authentication method was renamed from GetApplicationIdByTokenAsync(token) to GetApplicationIdAsync(). The token now comes from configuration.
+        - All four configuration settings are required: AppToken, KafkaBootstrapServers, KafkaTopic, and AuthEndpoint. The application fails at startup if one is missing.
+        - Targets .NET 8, .NET 9, and .NET 10. .NET 6 and .NET 7 are no longer supported.
+        - response_cookies is always empty.
+
+        Fixes and changes:
+        - Request bodies are buffered, so endpoints can still read them.
+        - If authentication fails, requests pass through unlogged instead of being skipped silently.
+        - Logging errors are caught and never change the response.
+        - Sensitive headers (Authorization, Cookie, Set-Cookie, X-Api-Key) and cookie values are redacted.
+        </PackageReleaseNotes>
     </PropertyGroup>
 
     <ItemGroup>
